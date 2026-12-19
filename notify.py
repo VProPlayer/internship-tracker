@@ -53,13 +53,15 @@ REQUEST_FORM_URL = "https://forms.gle/coZd4rP7JtiTjFFW6"
 #   on-surface-var   #44474E                  #C4C6CF
 #   outline-variant  #C4C6D0                  #33363C
 
-def send_success(new_jobs: list[dict]) -> None:
+def send_success(new_jobs: list[dict], not_checked: list[str] | None = None) -> None:
+    """Send the digest. `not_checked` lists companies a site's bot check blocked."""
     today = date.today().strftime("%B %d, %Y")
     company_count = len({j["company"] for j in new_jobs})
+    not_checked = not_checked or []
 
     subject = f"New Internship Postings — {today}"
-    text_body = _build_success_text(new_jobs, today, company_count)
-    html_body = _build_success_html(new_jobs, today, company_count)
+    text_body = _build_success_text(new_jobs, today, company_count, not_checked)
+    html_body = _build_success_html(new_jobs, today, company_count, not_checked)
 
     _send(subject, text_body, html_body, RECIPIENT)
 
@@ -116,7 +118,13 @@ def send_warnings(errors: list[str]) -> None:
 
 # ── Plain-text builders ───────────────────────────────────────────────────────
 
-def _build_success_text(jobs: list[dict], today: str, company_count: int) -> str:
+def _not_checked_line(not_checked: list[str]) -> str:
+    return "Not checked today (the site blocked automated access): " + ", ".join(not_checked)
+
+
+def _build_success_text(
+    jobs: list[dict], today: str, company_count: int, not_checked: list[str] | None = None
+) -> str:
     grouped = defaultdict(list)
     for job in jobs:
         grouped[job["company"]].append(job)
@@ -131,6 +139,10 @@ def _build_success_text(jobs: list[dict], today: str, company_count: int) -> str
         for job in grouped[company]:
             location = f" | {job['location']}" if job.get("location") else ""
             lines.append(f"  - {job['title']}{location} | Apply: {job['url']}")
+        lines.append("")
+
+    if not_checked:
+        lines.append(_not_checked_line(not_checked))
         lines.append("")
 
     lines.append(f"Want a company added? Request one: {REQUEST_FORM_URL}")
@@ -183,7 +195,9 @@ def _html_shell(content: str) -> str:
 </html>"""
 
 
-def _build_success_html(jobs: list[dict], today: str, company_count: int) -> str:
+def _build_success_html(
+    jobs: list[dict], today: str, company_count: int, not_checked: list[str] | None = None
+) -> str:
     grouped: dict[str, list[dict]] = defaultdict(list)
     for job in jobs:
         grouped[job["company"]].append(job)
@@ -234,9 +248,20 @@ def _build_success_html(jobs: list[dict], today: str, company_count: int) -> str
       </div>
 
       {"".join(sections)}
+      {_not_checked_html(not_checked or [])}
     """
 
     return _html_shell(content)
+
+
+def _not_checked_html(not_checked: list[str]) -> str:
+    """One quiet line naming companies a site's bot check blocked, or ''."""
+    if not not_checked:
+        return ""
+    return (
+        '<p style="font-size:12px;color:#74777F;text-align:center;margin:24px 0 0;">'
+        f"{escape(_not_checked_line(not_checked))}</p>"
+    )
 
 
 def _build_failure_html(

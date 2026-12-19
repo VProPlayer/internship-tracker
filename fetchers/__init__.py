@@ -5,6 +5,7 @@ from contextlib import contextmanager
 
 import requests
 from requests.adapters import HTTPAdapter
+from urllib3.exceptions import MaxRetryError, ResponseError
 from urllib3.util.retry import Retry
 
 # ── Location filtering ────────────────────────────────────────────────────────
@@ -110,28 +111,57 @@ def make_id(company: str, title: str, url: str) -> str:
 
 # ── HTTP helpers with automatic retry ────────────────────────────────────────
 
-# Workday and Phenom started answering the default `python-requests/x.y` agent with
-# HTTP 429 from GitHub's shared runner IPs (every run since 2026-11-17), so send a
-# browser-like agent instead.
+# Identify the tracker honestly rather than posing as a browser.
 USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    "internship-tracker/1.0 (+https://github.com/VProPlayer/internship-tracker)"
 )
+
+
+class BotCheckBlocked(RuntimeError):
+    """The site's bot protection refused the request (e.g. a Cloudflare challenge).
+
+    This is the site's decision, not a fault in the tracker, so it is not retried
+    or worked around: the company is skipped for this run and listed in the digest.
+    """
+
+
+def is_bot_check(response) -> bool:
+    """True when a response is Cloudflare's bot challenge rather than a real error."""
+    return (
+        response is not None
+        and response.status_code in (403, 429, 503)
+        and response.headers.get("cf-mitigated", "").lower() == "challenge"
+    )
+
+
+class _Retry(Retry):
+    """Retry transient errors, but give up at once on a bot challenge.
+
+    With `raise_on_status=False`, ending the retries returns the challenge response
+    itself, so `raise_for_status` raises an HTTPError that still carries its headers.
+    """
+
+    def increment(self, method=None, url=None, response=None, error=None,
+                  _pool=None, _stacktrace=None):
+        if response is not None and response.headers.get("cf-mitigated", "").lower() == "challenge":
+            raise MaxRetryError(_pool, url, ResponseError("bot challenge"))
+        return super().increment(method, url, response, error, _pool, _stacktrace)
 
 
 def _build_session() -> requests.Session:
     s = requests.Session()
     s.headers["User-Agent"] = USER_AGENT
-    # Five retries waiting 0s, 4s, 8s, 16s, then 30s (the cap) give a rate-limited
-    # host about a minute to recover; the previous 3 retries were used up inside
-    # a few seconds. A Retry-After header from the server still wins.
-    retry = Retry(
+    # Five retries waiting 0s, 4s, 8s, 16s, then 30s (the cap) give a host with a
+    # real outage or rate limit about a minute to recover. A Retry-After header
+    # from the server still wins.
+    retry = _Retry(
         total=5,
         backoff_factor=2,
         backoff_max=30,
         status_forcelist=[401, 429, 500, 502, 503, 504],
         allowed_methods=["GET", "POST"],
         respect_retry_after_header=True,
+        raise_on_status=False,
     )
     adapter = HTTPAdapter(max_retries=retry)
     s.mount("https://", adapter)
@@ -167,6 +197,13 @@ def labeled_errors(what: str, company_name: str, detail: str = ""):
         yield
     except RuntimeError:
         raise
+    except requests.HTTPError as e:
+        suffix = f" ({detail})" if detail else ""
+        if is_bot_check(e.response):
+            raise BotCheckBlocked(
+                f"{what} bot check blocked {company_name}{suffix}"
+            ) from e
+        raise RuntimeError(f"{what} fetch failed for {company_name}{suffix}: {e}") from e
     except Exception as e:
         suffix = f" ({detail})" if detail else ""
         raise RuntimeError(f"{what} fetch failed for {company_name}{suffix}: {e}") from e

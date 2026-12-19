@@ -37,6 +37,7 @@ def main():
 
     all_fetched = []
     errors = []
+    bot_blocked = []  # companies whose site's bot check refused us this run
     fetch_failures = 0  # companies whose fetch raised, as opposed to truncations
 
     for company in companies:
@@ -53,6 +54,12 @@ def main():
             jobs = fetcher(company)
             print(f"[OK] {company['name']}: {len(jobs)} relevant posting(s)")
             all_fetched.extend(jobs)
+        except fetchers.BotCheckBlocked as e:
+            # Expected some days, and not ours to get around: skip quietly and
+            # list the company in the digest instead of the warnings email.
+            print(f"[SKIP] {e}")
+            bot_blocked.append(company["name"])
+            fetch_failures += 1
         except Exception as e:
             msg = f"{company['name']}: {e}"
             print(f"[ERROR] {msg}")
@@ -70,10 +77,13 @@ def main():
     if new_jobs:
         # Persist only after a successful send, so a mail failure leaves the jobs
         # unrecorded and they re-notify next run rather than being lost silently.
-        notify.send_success(new_jobs)
+        notify.send_success(new_jobs, not_checked=bot_blocked)
         diff.mark_notified(ledger, [j["id"] for j in new_jobs])
 
     diff.save_ledger(ledger)
+
+    if bot_blocked:
+        print(f"\nNot checked (site bot check): {', '.join(bot_blocked)}")
 
     if errors:
         print(f"\n{len(errors)} company/companies had errors:")
