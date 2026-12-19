@@ -27,3 +27,12 @@ for c in companies:
 print(f"\nDRY RESULT: {len(ok)} ok, {len(blocked)} bot-check skipped, {len(errors)} errors, {len(skipped)} custom skipped")
 print("Digest line would be:", "Not checked today (the site blocked automated access): " + ", ".join(blocked) if blocked else "(none)")
 print("Warnings email would list:", errors or "(nothing, no email)")
+
+# Raw count check: did Microsoft's API return postings at all with this User-Agent?
+for c in companies:
+    if c["type"] == "phenom":
+        r = fetchers.http_get(c["api_base"].rstrip("/") + "/api/pcsx/search",
+                              params={"domain": c["domain"], "query": "intern", "location": "United States", "start": 0, "num": 100})
+        d = r.json().get("data", {})
+        print(f"RAW {c['name']}: count={d.get('count')} positions_on_page={len(d.get('positions', []))} "
+              f"titles={[p.get('name') for p in d.get('positions', [])][:8]}")
