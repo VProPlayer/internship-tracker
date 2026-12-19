@@ -1,7 +1,6 @@
 import json
 import os
 import sys
-import time
 import traceback
 
 from dotenv import load_dotenv
@@ -31,23 +30,6 @@ FETCHERS = {
 _HERE = os.path.dirname(os.path.abspath(__file__))
 COMPANIES_FILE = os.path.join(_HERE, "companies.json")
 
-# Rate limits (HTTP 429) clear after a while, and which Workday tenants get one
-# changes from run to run. So every company that failed gets one more try after
-# this pause, once all the others are done.
-RETRY_COOLDOWN_SECONDS = 90
-
-
-def fetch_company(company: dict, fetcher) -> tuple[list[dict] | None, str | None]:
-    """Run one company's fetcher. Returns (jobs, None) or (None, error message)."""
-    try:
-        jobs = fetcher(company)
-        print(f"[OK] {company['name']}: {len(jobs)} relevant posting(s)")
-        return jobs, None
-    except Exception as e:
-        msg = f"{company['name']}: {e}"
-        print(f"[ERROR] {msg}")
-        return None, msg
-
 
 def main():
     with open(COMPANIES_FILE) as f:
@@ -55,7 +37,8 @@ def main():
 
     all_fetched = []
     errors = []
-    failed = []  # (company, fetcher) pairs that raised on the first pass
+    bot_blocked = []  # companies whose site's bot check refused us this run
+    fetch_failures = 0  # companies whose fetch raised, as opposed to truncations
 
     for company in companies:
         fetcher_type = company.get("type")
@@ -67,31 +50,25 @@ def main():
             errors.append(msg)
             continue
 
-        jobs, _ = fetch_company(company, fetcher)
-        if jobs is None:
-            failed.append((company, fetcher))
-        else:
+        try:
+            jobs = fetcher(company)
+            print(f"[OK] {company['name']}: {len(jobs)} relevant posting(s)")
             all_fetched.extend(jobs)
+        except fetchers.BotCheckBlocked as e:
+            # Expected some days, and not ours to get around: skip quietly and
+            # list the company in the digest instead of the warnings email.
+            print(f"[SKIP] {e}")
+            bot_blocked.append(company["name"])
+            fetch_failures += 1
+        except Exception as e:
+            msg = f"{company['name']}: {e}"
+            print(f"[ERROR] {msg}")
+            errors.append(msg)
+            fetch_failures += 1
 
         # Truncation is not an exception — the fetcher still returned real jobs —
         # but it means postings were missed, so it has to reach the failure email.
         errors.extend(fetchers.drain_truncations())
-
-    fetch_failures = 0  # companies that still failed after the second try
-    if failed:
-        print(
-            f"\nRetrying {len(failed)} failed company/companies "
-            f"after {RETRY_COOLDOWN_SECONDS}s..."
-        )
-        time.sleep(RETRY_COOLDOWN_SECONDS)
-        for company, fetcher in failed:
-            jobs, msg = fetch_company(company, fetcher)
-            if jobs is None:
-                errors.append(msg)
-                fetch_failures += 1
-            else:
-                all_fetched.extend(jobs)
-            errors.extend(fetchers.drain_truncations())
 
     ledger = diff.load_ledger()
     new_jobs = diff.reconcile(ledger, all_fetched)
@@ -100,10 +77,13 @@ def main():
     if new_jobs:
         # Persist only after a successful send, so a mail failure leaves the jobs
         # unrecorded and they re-notify next run rather than being lost silently.
-        notify.send_success(new_jobs)
+        notify.send_success(new_jobs, not_checked=bot_blocked)
         diff.mark_notified(ledger, [j["id"] for j in new_jobs])
 
     diff.save_ledger(ledger)
+
+    if bot_blocked:
+        print(f"\nNot checked (site bot check): {', '.join(bot_blocked)}")
 
     if errors:
         print(f"\n{len(errors)} company/companies had errors:")

@@ -1,7 +1,6 @@
 """Dry API test for the test branch only: real fetchers, no email, no ledger, no secrets."""
 import json
 import os
-import time
 
 os.environ.setdefault("RECIPIENT_EMAIL", "unused@example.com")
 
@@ -9,26 +8,22 @@ import fetchers
 import main
 
 companies = json.load(open(main.COMPANIES_FILE))
-ok, failed, skipped = [], [], []
+ok, blocked, errors, skipped = [], [], [], []
 for c in companies:
     if c["type"] == "custom":
         skipped.append(c["name"])  # needs Jina + Gemini keys
         continue
-    jobs, msg = main.fetch_company(c, main.FETCHERS[c["type"]])
+    try:
+        jobs = main.FETCHERS[c["type"]](c)
+        ok.append(f"{c['name']}: {len(jobs)}")
+        print(f"[OK] {c['name']}: {len(jobs)}")
+    except fetchers.BotCheckBlocked as e:
+        blocked.append(c["name"]); print(f"[SKIP] {e}")
+    except Exception as e:
+        errors.append(f"{c['name']}: {e}"); print(f"[ERROR] {c['name']}: {e}")
     for t in fetchers.drain_truncations():
-        print(f"::warning::truncated {t}")
-    (ok if jobs is not None else failed).append(c)
+        errors.append(t); print(f"[WARN] {t}")
 
-second_ok, final_fail = [], []
-if failed:
-    print(f"\nRetrying {len(failed)} after {main.RETRY_COOLDOWN_SECONDS}s: {[c['name'] for c in failed]}")
-    time.sleep(main.RETRY_COOLDOWN_SECONDS)
-    for c in failed:
-        jobs, msg = main.fetch_company(c, main.FETCHERS[c["type"]])
-        (second_ok if jobs is not None else final_fail).append(msg or c["name"])
-
-print(f"\nDRY RESULT: {len(ok)} ok first pass, {len(failed)} failed first pass, "
-      f"{len(second_ok)} recovered on second pass, {len(final_fail)} still failing, "
-      f"{len(skipped)} skipped (custom)")
-for m in final_fail:
-    print(f"::warning::STILL FAILING {m}")
+print(f"\nDRY RESULT: {len(ok)} ok, {len(blocked)} bot-check skipped, {len(errors)} errors, {len(skipped)} custom skipped")
+print("Digest line would be:", "Not checked today (the site blocked automated access): " + ", ".join(blocked) if blocked else "(none)")
+print("Warnings email would list:", errors or "(nothing, no email)")
