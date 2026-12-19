@@ -30,7 +30,8 @@ JOB_URL = "https://{host}/hcmUI/CandidateExperience/en/sites/{slug}/job/{job_id}
 
 LIMIT = 100
 # Oracle's own tenant returns ~1800 keyword matches, so 10 pages truncated it.
-MAX_PAGES = 25
+# By Dec 2026 it passed 2500, so 25 pages truncated it too.
+MAX_PAGES = 40
 
 
 def fetch(company: dict) -> list[dict]:

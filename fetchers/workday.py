@@ -1,3 +1,5 @@
+import time
+
 from fetchers import http_post, is_relevant, is_us_location, labeled_errors, make_id, offset_paginate
 
 BASE_URL = "https://{tenant}.{host}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs"
@@ -9,6 +11,10 @@ HEADERS = {
 
 MAX_PAGES = 20
 LIMIT = 20
+# Every tenant is served by the same Workday infrastructure, so requests from all
+# Workday companies count against one rate limit. Pausing before each request
+# (pages and companies alike) keeps the run under it.
+REQUEST_DELAY_SECONDS = 2
 
 
 def fetch(company: dict) -> list[dict]:
@@ -25,6 +31,7 @@ def fetch(company: dict) -> list[dict]:
             "offset": offset,
             "searchText": "intern",
         }
+        time.sleep(REQUEST_DELAY_SECONDS)
         with labeled_errors("Workday", company["name"]):
             resp = http_post(url, json=payload, headers=HEADERS)
         data = resp.json()

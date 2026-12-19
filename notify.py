@@ -82,6 +82,38 @@ def send_failure(error_message: str) -> None:
     _send(subject, text_body, html_body, OWNER_EMAIL)
 
 
+def send_warnings(errors: list[str]) -> None:
+    """Email the maintainer the companies that failed in a run that otherwise worked."""
+    today = date.today().strftime("%B %d, %Y")
+    count = len(errors)
+    subject = f"⚠️ Internship Tracker — {count} company error(s) — {today}"
+
+    repo = os.getenv("GITHUB_REPOSITORY", "your-repo")
+    actions_url = f"https://github.com/{repo}/actions"
+
+    error_list = "\n".join(f"- {e}" for e in errors)
+    text_body = (
+        f"The run finished, but {count} company/companies could not be fetched:\n\n"
+        f"{error_list}\n\n"
+        f"Postings from these companies were not checked this run.\n"
+        f"Check GitHub Actions logs for full details:\n"
+        f"{actions_url}"
+    )
+    html_body = _build_failure_html(
+        error_list,
+        today,
+        actions_url,
+        title="Some Companies Failed",
+        card_title=f"{count} company/companies could not be fetched",
+        card_body=(
+            "The run finished and the digest went out, but postings from these "
+            "companies were not checked this run."
+        ),
+    )
+
+    _send(subject, text_body, html_body, OWNER_EMAIL)
+
+
 # ── Plain-text builders ───────────────────────────────────────────────────────
 
 def _build_success_text(jobs: list[dict], today: str, company_count: int) -> str:
@@ -207,22 +239,31 @@ def _build_success_html(jobs: list[dict], today: str, company_count: int) -> str
     return _html_shell(content)
 
 
-def _build_failure_html(error_message: str, today: str, actions_url: str) -> str:
+def _build_failure_html(
+    error_message: str,
+    today: str,
+    actions_url: str,
+    title: str = "Tracker Run Failed",
+    card_title: str = "The tracker encountered a fatal error",
+    card_body: str = (
+        "The scheduled run did not complete successfully. "
+        "Review the GitHub Actions logs for the full stack trace."
+    ),
+) -> str:
     escaped_error = escape(error_message)
 
     content = f"""
       <div class="header">
         <div class="header-eyebrow">System Alert</div>
-        <div class="header-title">Tracker Run Failed</div>
+        <div class="header-title">{escape(title)}</div>
         <div class="header-subtitle">{today}</div>
       </div>
 
       <div class="failure-card">
         <div class="failure-label">Error</div>
-        <div class="failure-title">The tracker encountered a fatal error</div>
+        <div class="failure-title">{escape(card_title)}</div>
         <div class="failure-body">
-          The scheduled run did not complete successfully.
-          Review the GitHub Actions logs for the full stack trace.
+          {escape(card_body)}
           <div class="failure-pre">{escaped_error}</div>
         </div>
         <a class="actions-btn" href="{escape(actions_url)}" target="_blank" rel="noopener noreferrer">

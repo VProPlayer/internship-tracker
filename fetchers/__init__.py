@@ -110,13 +110,28 @@ def make_id(company: str, title: str, url: str) -> str:
 
 # ── HTTP helpers with automatic retry ────────────────────────────────────────
 
+# Workday and Phenom started answering the default `python-requests/x.y` agent with
+# HTTP 429 from GitHub's shared runner IPs (every run since 2026-11-17), so send a
+# browser-like agent instead.
+USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
 def _build_session() -> requests.Session:
     s = requests.Session()
+    s.headers["User-Agent"] = USER_AGENT
+    # Five retries waiting 0s, 4s, 8s, 16s, then 30s (the cap) give a rate-limited
+    # host about a minute to recover; the previous 3 retries were used up inside
+    # a few seconds. A Retry-After header from the server still wins.
     retry = Retry(
-        total=3,
-        backoff_factor=1,
+        total=5,
+        backoff_factor=2,
+        backoff_max=30,
         status_forcelist=[401, 429, 500, 502, 503, 504],
         allowed_methods=["GET", "POST"],
+        respect_retry_after_header=True,
     )
     adapter = HTTPAdapter(max_retries=retry)
     s.mount("https://", adapter)

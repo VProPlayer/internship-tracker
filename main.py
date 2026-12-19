@@ -37,6 +37,7 @@ def main():
 
     all_fetched = []
     errors = []
+    fetch_failures = 0  # companies whose fetch raised, as opposed to truncations
 
     for company in companies:
         fetcher_type = company.get("type")
@@ -56,6 +57,7 @@ def main():
             msg = f"{company['name']}: {e}"
             print(f"[ERROR] {msg}")
             errors.append(msg)
+            fetch_failures += 1
 
         # Truncation is not an exception — the fetcher still returned real jobs —
         # but it means postings were missed, so it has to reach the failure email.
@@ -77,6 +79,21 @@ def main():
         print(f"\n{len(errors)} company/companies had errors:")
         for e in errors:
             print(f"  - {e}")
+            # Surface each one as an annotation on the run summary page.
+            print(f"::warning::{e}")
+
+        # Per-company errors are warnings: the other companies were fetched, the
+        # digest went out and the ledger was saved, so the run did its job. They
+        # go to the maintainer by email instead of turning the whole run red.
+        try:
+            notify.send_warnings(errors)
+        except Exception as notify_err:
+            print(f"Failed to send warnings email: {notify_err}")
+
+    # Fail the run only when nothing could be fetched at all, which points at a
+    # problem in the tracker itself (network, dependencies) rather than one site.
+    if companies and fetch_failures == len(companies):
+        print("\nEvery company fetch failed.")
         sys.exit(1)
 
 
