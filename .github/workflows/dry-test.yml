@@ -16,4 +16,4 @@ jobs:
       - name: Dry run (no email, no ledger, no secrets)
         env:
           PYTHONUNBUFFERED: "1"
-        run: python diag.py
+        run: python dry_run.py
