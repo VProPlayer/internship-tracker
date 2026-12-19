@@ -4,6 +4,16 @@ Monitors 58 company careers pages every weekday evening and emails you a digest 
 
 📋 **[See all 58 tracked companies →](#tracked-companies)** (at the bottom of this page)
 
+> **⏸️ Paused as of December 19, 2026.** The scheduled run is switched off, so no
+> digests go out for now. Since mid-November 2026, Cloudflare's bot check in front of
+> Workday has refused most requests from GitHub's servers: on December 19, 10 of the
+> 11 Workday companies could not be checked. The tracker does not try to get around
+> that check, so the digest was missing most Workday employers. Subscribers stay on
+> the list and will get digests again when the tracker resumes.
+>
+> To resume: open the **Actions** tab, select **Internship Tracker**, and choose
+> **Enable workflow**. A manual run (step 6 in Onboarding) still works while paused.
+
 ---
 
 ## How This Is Different
@@ -56,9 +66,11 @@ Want a company added to the list? [**Request one here.**](https://forms.gle/coZd
 1. Fetches job postings from companies of your choice using their native APIs (Greenhouse, Workday, Ashby, Lever, SmartRecruiters, Eightfold, Phenom, Oracle Recruiting Cloud, Amazon) or, for companies without a structured API, scrapes the careers page via Jina Reader and extracts postings with Gemini Flash.
 2. Compares every posting against a local JSON ledger (`seen_jobs.json`, committed in the repo) to deduplicate across runs. Postings unseen for 60 days are pruned so the ledger stays bounded.
 3. If new postings are found, sends one HTML email digest (with a plain-text fallback) to a Google Group, which fans it out to every subscriber.
-4. Runs automatically Monday–Friday at 23:00 UTC (6:00 PM EST) via GitHub Actions. If the run fails entirely, a separate failure alert is sent.
+4. Runs automatically Monday–Friday at 23:00 UTC (6:00 PM EST) via GitHub Actions (currently paused, see the note at the top). The run fails only when every company fetch fails, and then a separate failure alert goes to the maintainer.
 
-The failure alert also carries **partial-loss warnings**, not just hard errors. A fetcher that hits its page cap, a careers page longer than the scan budget, or a posting discarded for a missing title or URL are all recorded and surfaced by email — these were previously only visible as `[WARN]` lines buried in the Actions log.
+**Per-company problems don't fail the run.** If one company's fetch errors, hits its page cap, or a posting is discarded for a missing title or URL, the run still finishes and the maintainer (`OWNER_EMAIL`) gets a warnings email that lists each one. Each also shows as a warning annotation on the Actions run.
+
+**Bot checks are skipped, not fought.** When a careers site's bot protection (a Cloudflare challenge, marked by the `cf-mitigated: challenge` header) refuses a request, the tracker does not retry it or try to get around it. It skips that company for the run and names it in one line at the bottom of the digest: *"Not checked today (the site blocked automated access)"*. Requests identify themselves with the User-Agent `internship-tracker/1.0` and the repository's URL.
 
 > **On timing:** the cron is set for 6:00 PM EST, but GitHub Actions does not run scheduled jobs on the dot — during busy periods it queues them, so in practice the digest tends to land around **8:00 PM EST**. This is expected behaviour, not a fault. For a guaranteed time, trigger the workflow manually (see step 6 in Onboarding).
 
