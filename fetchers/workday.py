@@ -22,6 +22,15 @@ def fetch(company: dict) -> list[dict]:
     site = company["site"]
     host = company.get("host", "wd5")  # Workday pod, e.g. wd1/wd5; defaults to wd5
     url = BASE_URL.format(tenant=tenant, site=site, host=host)
+    origin = f"https://{tenant}.{host}.myworkdayjobs.com"
+    # Send what Workday's own careers page sends, so the request looks like the
+    # site's browser traffic rather than an unknown script.
+    headers = {
+        **HEADERS,
+        "Accept-Language": "en-US",
+        "Origin": origin,
+        "Referer": f"{origin}/en-US/{site}",
+    }
     jobs = []
 
     def fetch_page(offset: int) -> tuple[list, int]:
@@ -33,7 +42,7 @@ def fetch(company: dict) -> list[dict]:
         }
         time.sleep(REQUEST_DELAY_SECONDS)
         with labeled_errors("Workday", company["name"]):
-            resp = http_post(url, json=payload, headers=HEADERS)
+            resp = http_post(url, json=payload, headers=headers)
         data = resp.json()
         return data.get("jobPostings", []), data.get("total", 0)
 
